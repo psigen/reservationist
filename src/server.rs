@@ -5,8 +5,11 @@ use std::sync::{Arc, Mutex};
 use tonic::{Request, Response, Status};
 
 use crate::pb::reservationist::v1::{
-    AcquireRequest, AcquireResponse, ReleaseRequest, ReleaseResponse, ReserveRequest,
-    ReserveResponse, reservation_service_server::ReservationService,
+    AcquireRequest, AcquireResponse, DeleteRequest, DeleteResponse, ExchangeRequest,
+    ExchangeResponse, GetRequest, GetResponse, ListRequest, ListResponse, ReleaseRequest,
+    ReleaseResponse, Reservation, ReservationStatus as PbReservationStatus, ReserveRequest,
+    ReserveResponse, TimeInterval, WatchRequest, WatchResponse,
+    reservation_service_server::ReservationService,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,9 +21,10 @@ enum ReservationStatus {
 
 #[derive(Debug, Clone)]
 struct ReservationRecord {
+    owner_id: String,
     resource_id: String,
-    start_unix_ms: i64,
-    end_unix_ms: i64,
+    start: i64,
+    end: i64,
     status: ReservationStatus,
     lock_token: Option<String>,
 }
@@ -61,6 +65,23 @@ impl ReservationServiceImpl {
         let id = self.lock_counter.fetch_add(1, Ordering::SeqCst);
         format!("lock-{id}")
     }
+
+    fn reservation_from_record(reservation_id: String, record: &ReservationRecord) -> Reservation {
+        Reservation {
+            reservation_id,
+            owner_id: record.owner_id.clone(),
+            resource_id: record.resource_id.clone(),
+            interval: Some(TimeInterval {
+                start: record.start,
+                end: record.end,
+            }),
+            status: match record.status {
+                ReservationStatus::Reserved => PbReservationStatus::Reserved as i32,
+                ReservationStatus::Acquired => PbReservationStatus::Acquired as i32,
+                ReservationStatus::Released => PbReservationStatus::Released as i32,
+            },
+        }
+    }
 }
 
 fn has_time_overlap(a_start: i64, a_end: i64, b_start: i64, b_end: i64) -> bool {
@@ -74,13 +95,20 @@ impl ReservationService for ReservationServiceImpl {
         request: Request<ReserveRequest>,
     ) -> Result<Response<ReserveResponse>, Status> {
         let req = request.into_inner();
-        if req.end_unix_ms <= req.start_unix_ms {
+        let interval = req
+            .interval
+            .ok_or_else(|| Status::invalid_argument("interval must be set"))?;
+
+        if interval.end <= interval.start {
             return Err(Status::invalid_argument(
-                "end_unix_ms must be greater than start_unix_ms",
+                "interval.end must be greater than interval.start",
             ));
         }
         if req.owner_id.trim().is_empty() {
             return Err(Status::invalid_argument("owner_id must not be empty"));
+        }
+        if req.resource_id.trim().is_empty() {
+            return Err(Status::invalid_argument("resource_id must not be empty"));
         }
 
         let mut state = self
@@ -91,12 +119,7 @@ impl ReservationService for ReservationServiceImpl {
         let has_conflict = state.reservations.values().any(|existing| {
             existing.resource_id == req.resource_id
                 && existing.status != ReservationStatus::Released
-                && has_time_overlap(
-                    existing.start_unix_ms,
-                    existing.end_unix_ms,
-                    req.start_unix_ms,
-                    req.end_unix_ms,
-                )
+                && has_time_overlap(existing.start, existing.end, interval.start, interval.end)
         });
 
         if has_conflict {
@@ -109,17 +132,23 @@ impl ReservationService for ReservationServiceImpl {
         state.reservations.insert(
             reservation_id.clone(),
             ReservationRecord {
-                resource_id: req.resource_id,
-                start_unix_ms: req.start_unix_ms,
-                end_unix_ms: req.end_unix_ms,
+                owner_id: req.owner_id.clone(),
+                resource_id: req.resource_id.clone(),
+                start: interval.start,
+                end: interval.end,
                 status: ReservationStatus::Reserved,
                 lock_token: None,
             },
         );
 
+        let reservation = state
+            .reservations
+            .get(&reservation_id)
+            .map(|record| Self::reservation_from_record(reservation_id.clone(), record))
+            .ok_or_else(|| Status::internal("missing reservation after insert"))?;
+
         Ok(Response::new(ReserveResponse {
-            reservation_id,
-            status: "RESERVED".to_string(),
+            reservation: Some(reservation),
         }))
     }
 
@@ -144,9 +173,12 @@ impl ReservationService for ReservationServiceImpl {
                 reservation.status = ReservationStatus::Acquired;
                 reservation.lock_token = Some(lock_token.clone());
 
+                let response_reservation =
+                    Self::reservation_from_record(req.reservation_id.clone(), reservation);
+
+                let _ = lock_token;
                 Ok(Response::new(AcquireResponse {
-                    lock_token,
-                    status: "ACQUIRED".to_string(),
+                    reservation: Some(response_reservation),
                 }))
             }
             ReservationStatus::Acquired => Err(Status::failed_precondition(
@@ -181,23 +213,53 @@ impl ReservationService for ReservationServiceImpl {
                 "reservation is already released",
             )),
             ReservationStatus::Acquired => {
-                let Some(expected_token) = reservation.lock_token.as_ref() else {
+                let Some(_expected_token) = reservation.lock_token.as_ref() else {
                     return Err(Status::internal(
                         "missing lock token for acquired reservation",
                     ));
                 };
 
-                if expected_token != &req.lock_token {
-                    return Err(Status::failed_precondition("invalid lock token"));
-                }
-
                 reservation.status = ReservationStatus::Released;
                 reservation.lock_token = None;
 
+                let response_reservation =
+                    Self::reservation_from_record(req.reservation_id.clone(), reservation);
+
                 Ok(Response::new(ReleaseResponse {
-                    status: "RELEASED".to_string(),
+                    reservation: Some(response_reservation),
                 }))
             }
         }
+    }
+
+    async fn exchange(
+        &self,
+        _request: Request<ExchangeRequest>,
+    ) -> Result<Response<ExchangeResponse>, Status> {
+        Err(Status::unimplemented("TODO: implement Exchange"))
+    }
+
+    async fn get(&self, _request: Request<GetRequest>) -> Result<Response<GetResponse>, Status> {
+        Err(Status::unimplemented("TODO: implement Get"))
+    }
+
+    async fn list(&self, _request: Request<ListRequest>) -> Result<Response<ListResponse>, Status> {
+        Err(Status::unimplemented("TODO: implement List"))
+    }
+
+    async fn delete(
+        &self,
+        _request: Request<DeleteRequest>,
+    ) -> Result<Response<DeleteResponse>, Status> {
+        Err(Status::unimplemented("TODO: implement Delete"))
+    }
+
+    type WatchStream = tokio_stream::wrappers::ReceiverStream<Result<WatchResponse, Status>>;
+
+    async fn watch(
+        &self,
+        _request: Request<WatchRequest>,
+    ) -> Result<Response<Self::WatchStream>, Status> {
+        Err(Status::unimplemented("TODO: implement Watch"))
     }
 }

@@ -2,49 +2,190 @@ syntax = "proto3";
 
 package reservationist.v1;
 
+// A gRPC service for managing reservations of resources over time.
 service ReservationService {
+  // Atomically reserve a resource for a specified time interval.
+  // The reservation will be created with a unique reservation_id and a status of RESERVED.
   rpc Reserve(ReserveRequest) returns (ReserveResponse);
+
+  // Atomically acquire a reservation that is currently reserved by the caller.
+  // The reservation's status will be updated to ACQUIRED if the request is successful.
   rpc Acquire(AcquireRequest) returns (AcquireResponse);
+
+  // Atomically release a reservation that is currently reserved by the caller.
+  // The reservation's status will be updated to RELEASED if the request is successful.
   rpc Release(ReleaseRequest) returns (ReleaseResponse);
+
+  // Atomically exchange a set of reservations that are currently reserved by the caller for a set of available reservations.
+  // All reservations in the release_ids list must be currently reserved by the caller and all reservations in the acquire_ids list must be currently available for the exchange to be successful.
+  // If the exchange is successful, the reservations in the release_ids list will have their status updated to RELEASED and the reservations in the acquire_ids list will have their status updated to ACQUIRED.
   rpc Exchange(ExchangeRequest) returns (ExchangeResponse);
+
+  // Query for reservations by reservation ID.
+  // If a single reservation ID is specified, the matching reservation will be returned if it exists.
+  // If multiple reservation IDs are specified, a list of matching reservations will be returned for any reservation IDs that exist.
+  rpc Get(GetRequest) returns (GetResponse);
+
+  // List current reservations, potentially filtered by owner ID, resource ID, and/or time interval.
+  rpc List(ListRequest) returns (ListResponse);
+
+  // Atomically delete reservations that match the specified filters.
+  // Reservations that match the specified filters and are currently in any status will be deleted and returned in the response.
+  // This is primarily intended for cleaning up reservations that are in an expired or otherwise unrecoverable state, but it can be used to delete reservations in any state.
+  rpc Delete(DeleteRequest) returns (DeleteResponse);
+
+  // Watch for changes to reservations, potentially filtered by owner ID and/or resource ID.
+  // Any time a reservation that matches the specified filters is created, updated, or deleted, a WatchResponse will be sent with the updated reservation.
+  rpc Watch(WatchRequest) returns (stream WatchResponse);
+}
+
+enum ReservationStatus {
+  UNSPECIFIED = 0;
+  RESERVED    = 1;
+  ACQUIRED    = 2;
+  RELEASED    = 3;
+  EXPIRED     = 4;
+  DELETED     = 5;
+}
+
+message TimeInterval {
+  int64 start = 1;
+  int64 end   = 2;
+}
+
+message Reservation {
+  string            reservation_id = 1;
+  string            owner_id       = 2;
+  string            resource_id    = 3;
+  TimeInterval      interval       = 4;
+  ReservationStatus status         = 6;
 }
 
 message ReserveRequest {
-  string owner_id    = 1;
-  string resource_id = 2;
-  int64  start_time  = 3;
-  int64  end_time    = 4;
+  string       owner_id    = 1;
+  string       resource_id = 2;
+  TimeInterval interval    = 3;
 }
 
 message ReserveResponse {
-  string reservation_id = 1;
-  string status         = 2;
+  // The reservation that was created.
+  // This will have a unique reservation_id and a status of RESERVED.
+  Reservation reservation = 1;
 }
 
 message AcquireRequest {
+  // The ID of the reservation to acquire.
+  // The reservation must currently be reserved by the caller and will be atomically acquired if the request is successful.
   string reservation_id = 1;
 }
 
 message AcquireResponse {
-  string lock_token = 1;
-  string status     = 2;
+  // The reservation that was acquired.
+  // This will have the same reservation_id as the request, but with an updated status and potentially other updated fields.
+  Reservation reservation = 1;
 }
 
 message ReleaseRequest {
+  // The ID of the reservation to release.
+  // The reservation must currently be reserved by the caller and will be atomically released if the request is successful.
   string reservation_id = 1;
-  string lock_token     = 2;
 }
 
 message ReleaseResponse {
-  string status = 1;
+  // The reservation that was released.
+  // This will have the same reservation_id as the request, but with an updated status and potentially other updated fields.
+  Reservation reservation = 1;
 }
 
 message ExchangeRequest {
+  // The list of reservation IDs to release.
+  // All reservations must be currently reserved by the caller and will be atomically released if the exchange is successful.
   repeated string release_ids = 1;
+
+  // The list of reservation IDs to acquire.
+  // All reservations must be currently available and will be atomically acquired if the exchange is successful.
   repeated string acquire_ids = 2;
 }
 
 message ExchangeResponse {
-  string lock_token = 1;
-  string status     = 2;
+  // The list of reservations that were successfully released.
+  // This will always exactly match the release_ids since the function will fail if any reservations cannot be released.
+  repeated Reservation released = 1;
+
+  // The list of reservations that were successfully acquired.
+  // This will always exactly match the release_ids since the function will fail if any reservations cannot be acquired.
+  repeated Reservation acquired = 2;
+}
+
+message GetRequest {
+  // If specified, query a single reservation ID.
+  string reservation_id = 1;
+  // If specified, qiery a list of reservation IDs.
+  repeated string reservation_ids = 2;
+}
+
+message GetResponse {
+  // If a single reservation if was queries, the matching reservation.
+  Reservation reservation = 1;
+  // If multiple reservations were queried, a corresponding list of reservations.
+  repeated Reservation reservations = 2;
+}
+
+message ListRequest {
+  // If specified, filter to only reservations with the specified owner_id.
+  string with_owner_id = 1;
+  // If specified, filter to only reservations with any of the specified owner_ids.
+  repeated string with_owner_ids = 2;
+
+  // If specified, filter to only reservations with the specified resource_id.
+  string with_resource_id = 3;
+  // If specified, filter to only reservations with any of the specified resource_ids.
+  repeated string with_resource_ids = 4;
+
+  // If specified, filter to only reservations that intersect the specified time interval.
+  TimeInterval with_interval = 5;
+  // If specified, filter to only reservations that intersect any of the specified time intervals.
+  repeated TimeInterval with_intervals = 6;
+}
+
+message ListResponse {
+  repeated Reservation reservations = 1;
+}
+
+message DeleteRequest {
+  // If specified, filter to only reservations with the specified owner_id.
+  string with_owner_id = 1;
+  // If specified, filter to only reservations with any of the specified owner_ids.
+  repeated string with_owner_ids = 2;
+
+  // If specified, filter to only reservations with the specified resource_id.
+  string with_resource_id = 3;
+  // If specified, filter of only reservations with any of the specified resource_ids.
+  repeated string with_resource_ids = 4;
+
+  // If specified, filter to only reservations that intersect the specified time interval.
+  TimeInterval with_interval = 5;
+  // If specified, filter to only reservations that intersect any of the specified time intervals.
+  repeated TimeInterval with_intervals = 6;
+}
+
+message DeleteResponse {
+  // A list of successfully deleted reservations.
+  repeated Reservation deleted = 1;
+}
+
+message WatchRequest {
+  // If specified, filter the stream to only reservations with the specified owner_id.
+  string with_owner_id = 1;
+  // If specified, filter the stream to only reservations with any of the specified owner_ids.
+  repeated string with_owner_ids = 2;
+
+  // If specified, filter the stream to only reservations with the specified resource_id.
+  string with_resource_id = 3;
+  // If specified, filter the stream of only reservations with any of the specified resource_ids.
+  repeated string with_resource_ids = 4;
+}
+
+message WatchResponse {
+  Reservation reservation = 1;
 }

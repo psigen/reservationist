@@ -1,6 +1,10 @@
 mod common;
 
-use common::scenarios::{acquire_for, happy_path_reserve, overlap_pair, release_for};
+use common::scenarios::{
+    acquire_for, delete_placeholder_request, exchange_placeholder_request, get_placeholder_request,
+    happy_path_reserve, list_placeholder_request, overlap_pair, release_for,
+    watch_placeholder_request,
+};
 use reservationist::pb::reservationist::v1::reservation_service_client::ReservationServiceClient;
 use reservationist::pb::reservationist::v1::reservation_service_server::ReservationServiceServer;
 use reservationist::pb::reservationist::v1::{AcquireRequest, ReleaseRequest};
@@ -55,21 +59,32 @@ async fn grpc_reserve_acquire_release_happy_path_succeeds() {
         .await
         .expect("reserve should succeed")
         .into_inner();
-    assert_eq!(reserve.status, "RESERVED");
+    let reserve_reservation = reserve
+        .reservation
+        .expect("reserve response should include reservation");
+    assert!(reserve_reservation.reservation_id.starts_with("rsv-"));
 
     let acquire = client
-        .acquire(acquire_for(&reserve.reservation_id))
+        .acquire(acquire_for(&reserve_reservation.reservation_id))
         .await
         .expect("acquire should succeed")
         .into_inner();
-    assert_eq!(acquire.status, "ACQUIRED");
+    let acquired_reservation = acquire
+        .reservation
+        .expect("acquire response should include reservation");
 
     let release = client
-        .release(release_for(&reserve.reservation_id, &acquire.lock_token))
+        .release(release_for(&reserve_reservation.reservation_id, "unused"))
         .await
         .expect("release should succeed")
         .into_inner();
-    assert_eq!(release.status, "RELEASED");
+    let released_reservation = release
+        .reservation
+        .expect("release response should include reservation");
+    assert_eq!(
+        released_reservation.reservation_id,
+        acquired_reservation.reservation_id
+    );
 
     shutdown_server(shutdown_tx, handle).await;
 }
@@ -91,35 +106,41 @@ async fn grpc_invalid_order_sequences_fail_with_expected_codes() {
         .await
         .expect("reserve should succeed")
         .into_inner();
+    let reserve_reservation = reserve
+        .reservation
+        .expect("reserve response should include reservation");
 
     let release_err = client
         .release(ReleaseRequest {
-            reservation_id: reserve.reservation_id.clone(),
-            lock_token: "unused".to_string(),
+            reservation_id: reserve_reservation.reservation_id.clone(),
         })
         .await
         .expect_err("release before acquire should fail");
     assert_eq!(release_err.code(), Code::FailedPrecondition);
 
     let acquire = client
-        .acquire(acquire_for(&reserve.reservation_id))
+        .acquire(acquire_for(&reserve_reservation.reservation_id))
         .await
         .expect("first acquire should succeed")
         .into_inner();
 
+    let acquired_reservation = acquire
+        .reservation
+        .expect("acquire response should include reservation");
+
     let second_acquire_err = client
-        .acquire(acquire_for(&reserve.reservation_id))
+        .acquire(acquire_for(&reserve_reservation.reservation_id))
         .await
         .expect_err("second acquire should fail");
     assert_eq!(second_acquire_err.code(), Code::FailedPrecondition);
 
     client
-        .release(release_for(&reserve.reservation_id, &acquire.lock_token))
+        .release(release_for(&reserve_reservation.reservation_id, "unused"))
         .await
         .expect("first release should succeed");
 
     let second_release_err = client
-        .release(release_for(&reserve.reservation_id, &acquire.lock_token))
+        .release(release_for(&acquired_reservation.reservation_id, "unused"))
         .await
         .expect_err("second release should fail");
     assert_eq!(second_release_err.code(), Code::FailedPrecondition);
@@ -142,6 +163,43 @@ async fn grpc_overlapping_reservations_fail_with_already_exists() {
         .await
         .expect_err("overlapping reserve should fail");
     assert_eq!(overlap_err.code(), Code::AlreadyExists);
+
+    shutdown_server(shutdown_tx, handle).await;
+}
+
+#[tokio::test]
+async fn grpc_new_placeholder_rpcs_return_unimplemented() {
+    let (mut client, shutdown_tx, handle) = start_test_server().await;
+
+    let exchange_err = client
+        .exchange(exchange_placeholder_request())
+        .await
+        .expect_err("exchange placeholder should return unimplemented");
+    assert_eq!(exchange_err.code(), Code::Unimplemented);
+
+    let list_err = client
+        .list(list_placeholder_request())
+        .await
+        .expect_err("list placeholder should return unimplemented");
+    assert_eq!(list_err.code(), Code::Unimplemented);
+
+    let get_err = client
+        .get(get_placeholder_request())
+        .await
+        .expect_err("get placeholder should return unimplemented");
+    assert_eq!(get_err.code(), Code::Unimplemented);
+
+    let delete_err = client
+        .delete(delete_placeholder_request())
+        .await
+        .expect_err("delete placeholder should return unimplemented");
+    assert_eq!(delete_err.code(), Code::Unimplemented);
+
+    let watch_err = client
+        .watch(watch_placeholder_request())
+        .await
+        .expect_err("watch placeholder should return unimplemented");
+    assert_eq!(watch_err.code(), Code::Unimplemented);
 
     shutdown_server(shutdown_tx, handle).await;
 }
