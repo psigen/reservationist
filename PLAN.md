@@ -1,204 +1,160 @@
-# Rust gRPC Bootstrap Plan
+# Reservationist Testing Plan
 
 ## Goal
-Initialize this repository as a Rust gRPC service that:
-- Defines a proto contract for reservation workflows.
-- Uses Buf to generate Rust gRPC code from the proto definition.
-- Implements a tonic-based gRPC server with placeholder handlers for:
-  - `Reserve`
-  - `Acquire`
-  - `Release`
+Implement a test strategy that validates Reservationist behavior for call sequences involving:
+- `Reserve`
+- `Acquire`
+- `Release`
 
-## Target Repository Layout
+The same core scenarios must be testable in two ways:
+1. As fast, deterministic unit tests against service logic.
+2. As integration tests over real gRPC requests against a running tonic server.
 
-```text
-.
-|-- Cargo.toml
-|-- build.rs
-|-- buf.yaml
-|-- buf.gen.yaml
-|-- proto/
-|   `-- reservationist/v1/reservation_service.proto
-|-- src/
-|   |-- pb.rs
-|   |-- main.rs
-|   `-- server.rs
-|-- README.md
-`-- PLAN.md
-```
+## Scope
+This plan focuses on testing infrastructure and test cases, not full business-rule implementation.
 
-## Phase 1: Initialize Rust Crate
-1. Create a binary crate in the repo root.
-2. Add runtime dependencies in `Cargo.toml`:
-- `tonic`
-- `tokio` (features: `macros`, `rt-multi-thread`)
-- `prost`
-- `prost-types`
-- `tracing`
-- `tracing-subscriber`
-3. Add build dependency:
-- `tonic-build`
+Expected outcomes:
+- Stable unit test harness for sequence validation.
+- Stable integration test harness for end-to-end gRPC behavior.
+- Shared test scenario definitions so unit and integration tests stay aligned.
 
-Notes:
-- Keep versions current and mutually compatible.
-- Use edition `2021` or newer.
+## Current State
+- `src/server.rs` currently returns `UNIMPLEMENTED` for all three RPCs.
+- gRPC code generation is already configured via Buf scripts.
+- Server startup exists in `src/main.rs`.
 
-## Phase 2: Add Proto Contract
-Create `proto/reservationist/v1/reservation_service.proto`:
+## Proposed Test Architecture
 
-```proto
-syntax = "proto3";
+### 1) Separate Logic from Transport
+Refactor service implementation to isolate business logic from gRPC transport concerns:
+- Add a domain/state layer (for example `src/core/` or `src/domain/`).
+- Keep `src/server.rs` as thin adapters that translate RPC messages to domain operations.
 
-package reservationist.v1;
+Why:
+- Unit tests can target domain behavior directly without spinning up gRPC.
+- Integration tests can verify transport mapping and real request/response behavior.
 
-service ReservationService {
-  rpc Reserve(ReserveRequest) returns (ReserveResponse);
-  rpc Acquire(AcquireRequest) returns (AcquireResponse);
-  rpc Release(ReleaseRequest) returns (ReleaseResponse);
-}
+### 2) Introduce Testable In-Memory State
+Add an in-memory store/state object used by the service implementation.
 
-message ReserveRequest {
-  string resource_id = 1;
-  string owner_id = 2;
-  int64 start_unix_ms = 3;
-  int64 end_unix_ms = 4;
-}
+Requirements:
+- Deterministic IDs/tokens in tests where possible.
+- Clear state transitions for reservation lifecycle.
+- Explicit errors for invalid call order.
 
-message ReserveResponse {
-  string reservation_id = 1;
-  string status = 2;
-}
+Lifecycle model for tests:
+- Reserved -> Acquired -> Released
 
-message AcquireRequest {
-  string reservation_id = 1;
-}
+## Sequence Test Matrix
 
-message AcquireResponse {
-  string lock_token = 1;
-  string status = 2;
-}
+### Happy-path sequences
+1. `Reserve -> Acquire -> Release`
+- Expect all calls to succeed.
 
-message ReleaseRequest {
-  string reservation_id = 1;
-  string lock_token = 2;
-}
+2. `Reserve -> Acquire`
+- Expect acquire success and a lock token in response.
 
-message ReleaseResponse {
-  string status = 1;
-}
-```
+### Invalid-order sequences
+1. `Acquire` without prior `Reserve`
+- Expect failure (`NOT_FOUND` or `FAILED_PRECONDITION`).
 
-Notes:
-- Messages intentionally minimal to support placeholder handlers.
-- Field naming uses snake_case to align with proto conventions.
+2. `Release` without prior `Acquire`
+- Expect failure (`FAILED_PRECONDITION` preferred).
 
-## Phase 3: Configure Buf for Codegen
-1. Create `buf.yaml`:
+3. `Reserve -> Release` (without acquire)
+- Expect failure.
 
-```yaml
-version: v2
-modules:
-  - path: proto
-```
+4. `Reserve -> Acquire -> Acquire` (duplicate acquire)
+- Expect second call to fail.
 
-2. Create `buf.gen.yaml`:
+5. `Reserve -> Acquire -> Release -> Release` (duplicate release)
+- Expect second release to fail.
 
-```yaml
-version: v2
-plugins:
-  - remote: buf.build/community/neoeinstein-prost
-    out: src/gen
-  - remote: buf.build/community/neoeinstein-tonic
-    out: src/gen
-```
+### Basic contention sequence (same resource window)
+1. Reservation A succeeds.
+2. Overlapping Reservation B fails (or is queued/rejected based on current policy).
 
-3. Add Docker-backed Buf helper scripts:
-- `scripts/buf.sh` (generic wrapper)
-- `scripts/buf-generate.sh` (code generation)
-- `scripts/buf-lint.sh` (proto linting)
+Note:
+- If contention policy is not yet implemented, include test as `#[ignore]` with TODO and clear expected behavior.
 
-Script behavior:
-- Uses the pinned `bufbuild/buf:1.45.0` container image.
-- Mounts the repository to `/workspace`.
-- Runs as the current host UID/GID to avoid root-owned generated files.
+## Phase 1: Create Unit Test Harness
+1. Add test module(s), for example:
+- `src/server.rs` inline tests for quick coverage, or
+- `tests/unit_reservation_sequences.rs` for black-box unit-style tests through service methods.
 
-Notes:
-- Keep generated code checked in or generated during build; choose one policy and document it.
-- Docker must be available locally for these scripts.
+2. Add constructor helpers for isolated state per test.
 
-## Phase 4: Wire Rust Build and Generated Code
-Choose one generation strategy and keep it consistent.
+3. Test direct method calls on the service/domain layer using async tests (`#[tokio::test]`).
 
-Option A (preferred for reproducibility): run Buf before `cargo build`.
-1. Generate code into `src/gen` with `./scripts/buf-generate.sh`.
-2. In Rust source, include generated modules from `src/gen` through `src/pb.rs`.
+4. Assert both:
+- Status/result codes.
+- State outputs (`reservation_id`, `lock_token`, statuses) when applicable.
 
-Option B: use `build.rs` with `tonic-build` directly.
-1. Skip Buf-generated Rust output.
-2. Compile proto in `build.rs` using `tonic_build::configure()`.
+## Phase 2: Create gRPC Integration Harness
+1. Add integration test file:
+- `tests/grpc_sequences.rs`
 
-Decision for this repo:
-- Use Buf as the source of codegen orchestration.
-- Keep `build.rs` minimal or omitted if Buf generation is done externally.
+2. Start the tonic server in-process on an ephemeral port in each test (or per test suite).
 
-## Phase 5: Implement tonic Server Skeleton
-Create `src/server.rs` with:
-1. A service struct, for example `ReservationServiceImpl`.
-2. `#[tonic::async_trait]` implementation of generated trait.
-3. Placeholder behavior:
-- `Reserve`: return `UNIMPLEMENTED` or a temporary success placeholder.
-- `Acquire`: return `UNIMPLEMENTED` or placeholder.
-- `Release`: return `UNIMPLEMENTED` or placeholder.
+3. Use generated gRPC client (`reservation_service_client::ReservationServiceClient`) to execute real RPC calls.
 
-Create `src/main.rs` with:
-1. Logging initialization via `tracing_subscriber`.
-2. Bind address parsing (default `127.0.0.1:50051`).
-3. Start tonic transport server with generated `ReservationServiceServer`.
+4. Reuse the same sequence scenarios from the unit tests where practical.
 
-Implementation guidance:
-- Prefer explicit `Status::unimplemented("TODO")` for unfinished handlers.
-- Keep business logic out of transport layer from day one.
+Implementation notes:
+- Use `tokio::net::TcpListener` bound to `127.0.0.1:0` to get a free port.
+- Spawn server task with cancellation/shutdown to avoid leaked processes.
+- Keep each test isolated with fresh state.
 
-## Phase 6: Developer Workflow
-Add simple commands to README:
-1. Lint proto: `./scripts/buf-lint.sh`
-2. Generate code: `./scripts/buf-generate.sh`
-3. Run server: `cargo run`
-4. Lint: `cargo clippy --all-targets --all-features`
-5. Test: `cargo test`
+## Phase 3: Shared Test Scenario Definitions
+Avoid drift between unit and integration tests by defining scenario steps in one place.
 
-Optional helper targets:
-- `Makefile` targets: `generate`, `run`, `lint`, `test`
+Approach:
+- Create test-only scenario helpers (for example `tests/common/scenarios.rs`).
+- Scenario helper provides ordered steps and expected outcomes.
+- Unit tests execute scenarios against direct service API.
+- Integration tests execute the same scenarios via gRPC client calls.
 
-## Phase 7: Verification Checklist
-1. `./scripts/buf-lint.sh` passes.
-2. `./scripts/buf-generate.sh` creates expected Rust files.
-3. `cargo check` passes.
-4. `cargo run` starts server without panic.
-5. gRPC reflection or a client call confirms service is reachable.
-6. Calling `Reserve`, `Acquire`, and `Release` returns expected placeholder responses.
+## Phase 4: Error and Status Contract
+Define and document consistent mappings from domain errors to gRPC status codes.
 
-## Phase 8: Follow-on Implementation Steps
-1. Add domain module boundaries:
-- Reservation validation
-- Time-window conflict detection
-- Acquisition state transitions
-2. Introduce persistence abstraction (in-memory first, DB later).
-3. Add integration tests for temporal edge cases.
-4. Add API error mapping from domain errors to gRPC status codes.
+Initial mapping target:
+- Unknown reservation -> `NOT_FOUND`
+- Invalid call order -> `FAILED_PRECONDITION`
+- Conflict/overlap -> `ALREADY_EXISTS` or `RESOURCE_EXHAUSTED` (choose one and standardize)
+- Internal failures -> `INTERNAL`
+
+Tests must assert these status codes explicitly.
+
+## Phase 5: CI and Command Workflow
+1. Ensure `cargo test` runs both unit and integration tests.
+2. Keep proto generation and lint checks as prerequisites in CI:
+- `./scripts/buf-lint.sh`
+- `./scripts/buf-generate.sh`
+3. Add a CI sequence:
+- `cargo fmt --check`
+- `cargo clippy --all-targets --all-features -- -D warnings`
+- `cargo test`
+
+## Verification Checklist
+1. Unit tests cover all listed sequence categories.
+2. Integration tests cover the same critical sequences over gRPC.
+3. Tests pass reliably when run repeatedly (`cargo test` multiple times).
+4. No leaked background server tasks from integration tests.
+5. Error-to-status mappings are tested and documented.
 
 ## Risks and Mitigations
-1. Risk: Buf plugin mismatch with Rust crate versions.
-- Mitigation: pin versions and document upgrade path.
-2. Risk: Divergence between generated code and committed artifacts.
-- Mitigation: enforce generation in CI.
-3. Risk: Implementing business logic inside gRPC handlers.
-- Mitigation: keep transport and domain modules separate early.
+1. Risk: Flaky integration tests due to fixed ports.
+- Mitigation: use ephemeral ports and deterministic startup synchronization.
+
+2. Risk: Unit/integration scenario drift.
+- Mitigation: shared scenario helper definitions and common expected results.
+
+3. Risk: Tight coupling to placeholder responses while implementation evolves.
+- Mitigation: assert stable behavior contract (status codes + sequence rules), not incidental strings.
 
 ## Definition of Done
-This plan is complete when the repository contains:
-1. A proto-defined `ReservationService` with `Reserve`, `Acquire`, `Release` RPCs.
-2. Buf configuration that generates Rust gRPC code with no linting or formatting issues.
-3. A compilable tonic server implementing the generated service trait with no linting or formatting issues.
-4. Placeholder handler implementations for all three RPCs.
-5. Updated README developer commands for generate/build/run/test.
+This plan is complete when:
+1. Unit tests exist for `Reserve`/`Acquire`/`Release` sequences, including invalid ordering.
+2. Integration tests execute sequence flows via gRPC client against running server instances.
+3. Test runs are deterministic and reliable in local and CI runs.
+4. Error/status expectations are codified and verified by tests.
