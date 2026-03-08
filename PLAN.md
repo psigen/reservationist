@@ -18,8 +18,9 @@ Initialize this repository as a Rust gRPC service that:
 |-- buf.yaml
 |-- buf.gen.yaml
 |-- proto/
-|   `-- reservationist/v1/reservationist.proto
+|   `-- reservationist/v1/reservation_service.proto
 |-- src/
+|   |-- pb.rs
 |   |-- main.rs
 |   `-- server.rs
 |-- README.md
@@ -105,12 +106,10 @@ modules:
 ```yaml
 version: v2
 plugins:
-  - local: protoc-gen-prost
+  - remote: buf.build/community/neoeinstein-prost
     out: src/gen
-    opt: paths=source_relative
-  - local: protoc-gen-tonic
+  - remote: buf.build/community/neoeinstein-tonic
     out: src/gen
-    opt: paths=source_relative
 ```
 
 3. Add Docker-backed Buf helper scripts:
@@ -132,7 +131,7 @@ Choose one generation strategy and keep it consistent.
 
 Option A (preferred for reproducibility): run Buf before `cargo build`.
 1. Generate code into `src/gen` with `./scripts/buf-generate.sh`.
-2. In Rust source, include generated modules from `src/gen`.
+2. In Rust source, include generated modules from `src/gen` through `src/pb.rs`.
 
 Option B: use `build.rs` with `tonic-build` directly.
 1. Skip Buf-generated Rust output.

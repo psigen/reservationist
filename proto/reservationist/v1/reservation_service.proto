@@ -1,0 +1,39 @@
+syntax = "proto3";
+
+package reservationist.v1;
+
+service ReservationService {
+  rpc Reserve(ReserveRequest) returns (ReserveResponse);
+  rpc Acquire(AcquireRequest) returns (AcquireResponse);
+  rpc Release(ReleaseRequest) returns (ReleaseResponse);
+}
+
+message ReserveRequest {
+  string resource_id = 1;
+  string owner_id = 2;
+  int64 start_unix_ms = 3;
+  int64 end_unix_ms = 4;
+}
+
+message ReserveResponse {
+  string reservation_id = 1;
+  string status = 2;
+}
+
+message AcquireRequest {
+  string reservation_id = 1;
+}
+
+message AcquireResponse {
+  string lock_token = 1;
+  string status = 2;
+}
+
+message ReleaseRequest {
+  string reservation_id = 1;
+  string lock_token = 2;
+}
+
+message ReleaseResponse {
+  string status = 1;
+}
