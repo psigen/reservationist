@@ -27,5 +27,21 @@ Requirements:
 	- `cargo clippy --all-targets --all-features`
 	- `cargo test`
 
-The gRPC server listens on `127.0.0.1:50051` by default.
-Set `RESERVATIONIST_ADDR` to override the bind address.
+## Runtime Configuration
+
+The gRPC server bind settings are loaded with this precedence:
+1. Defaults: `grpc_bind_host = "127.0.0.1"`, `grpc_bind_port = 50051`
+2. Config file: `reservationist.toml` (or `RESERVATIONIST_CONFIG_FILE` path)
+3. Prefixed environment variables
+
+Supported environment variables:
+- `RESERVATIONIST_GRPC_BIND_HOST`
+- `RESERVATIONIST_GRPC_BIND_PORT`
+- `RESERVATIONIST_CONFIG_FILE`
+
+Example `reservationist.toml`:
+
+```toml
+grpc_bind_host = "0.0.0.0"
+grpc_bind_port = 50051
+```

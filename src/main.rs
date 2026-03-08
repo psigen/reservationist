@@ -1,5 +1,6 @@
 use std::net::SocketAddr;
 
+use reservationist::config::AppConfig;
 use reservationist::pb::reservationist::v1::reservation_service_server::ReservationServiceServer;
 use reservationist::server::ReservationServiceImpl;
 use tonic::transport::Server;
@@ -11,9 +12,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
 
-    let addr: SocketAddr = std::env::var("RESERVATIONIST_ADDR")
-        .unwrap_or_else(|_| "127.0.0.1:50051".to_string())
-        .parse()?;
+    let cfg = AppConfig::load()?;
+    let addr: SocketAddr = format!("{}:{}", cfg.grpc_bind_host, cfg.grpc_bind_port).parse()?;
 
     info!(%addr, "starting reservationist gRPC server");
 
