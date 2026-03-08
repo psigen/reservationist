@@ -6,18 +6,19 @@ service ReservationService {
   rpc Reserve(ReserveRequest) returns (ReserveResponse);
   rpc Acquire(AcquireRequest) returns (AcquireResponse);
   rpc Release(ReleaseRequest) returns (ReleaseResponse);
+  rpc Exchange(ExchangeRequest) returns (ExchangeResponse);
 }
 
 message ReserveRequest {
-  string resource_id = 1;
-  string owner_id = 2;
-  int64 start_unix_ms = 3;
-  int64 end_unix_ms = 4;
+  string owner_id    = 1;
+  string resource_id = 2;
+  int64  start_time  = 3;
+  int64  end_time    = 4;
 }
 
 message ReserveResponse {
   string reservation_id = 1;
-  string status = 2;
+  string status         = 2;
 }
 
 message AcquireRequest {
@@ -26,14 +27,24 @@ message AcquireRequest {
 
 message AcquireResponse {
   string lock_token = 1;
-  string status = 2;
+  string status     = 2;
 }
 
 message ReleaseRequest {
   string reservation_id = 1;
-  string lock_token = 2;
+  string lock_token     = 2;
 }
 
 message ReleaseResponse {
   string status = 1;
+}
+
+message ExchangeRequest {
+  repeated string release_ids = 1;
+  repeated string acquire_ids = 2;
+}
+
+message ExchangeResponse {
+  string lock_token = 1;
+  string status     = 2;
 }

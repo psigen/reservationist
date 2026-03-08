@@ -1,13 +1,9 @@
-mod pb;
-mod server;
-
 use std::net::SocketAddr;
 
+use reservationist::pb::reservationist::v1::reservation_service_server::ReservationServiceServer;
+use reservationist::server::ReservationServiceImpl;
 use tonic::transport::Server;
 use tracing::info;
-
-use crate::pb::reservationist::v1::reservation_service_server::ReservationServiceServer;
-use crate::server::ReservationServiceImpl;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -22,7 +18,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!(%addr, "starting reservationist gRPC server");
 
     Server::builder()
-        .add_service(ReservationServiceServer::new(ReservationServiceImpl))
+        .add_service(ReservationServiceServer::new(ReservationServiceImpl::new()))
         .serve(addr)
         .await?;
 
