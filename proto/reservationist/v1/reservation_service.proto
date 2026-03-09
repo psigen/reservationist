@@ -29,9 +29,14 @@ service ReservationService {
   // List current reservations, potentially filtered by owner ID, resource ID, and/or time interval.
   rpc List(ListRequest) returns (ListResponse);
 
+  // Atomically cancel reservations that match the specified filters.
+  // Reservations that match the specified filters and are currently in any status will be canceled and returned in the response.
+  // This is intended for invalidating reservations that are no longer needed or valid. Canceled reservations will have their status updated to CANCELED, but they will not be deleted and will still be returned in queries unless they are deleted via the Delete function.
+  rpc Cancel(CancelRequest) returns (CancelResponse);
+
   // Atomically delete reservations that match the specified filters.
   // Reservations that match the specified filters and are currently in any status will be deleted and returned in the response.
-  // This is primarily intended for cleaning up reservations that are in an expired or otherwise unrecoverable state, but it can be used to delete reservations in any state.
+  // This is primarily intended for cleaning up reservations that are in an expired or otherwise unrecoverable state, but it can be used to delete reservations in any state. Deleted reservations will be removed from the system and will no longer be returned in queries.
   rpc Delete(DeleteRequest) returns (DeleteResponse);
 
   // Watch for changes to reservations, potentially filtered by owner ID and/or resource ID.
@@ -45,7 +50,7 @@ enum ReservationStatus {
   ACQUIRED    = 2;
   RELEASED    = 3;
   EXPIRED     = 4;
-  DELETED     = 5;
+  CANCELED    = 5;
 }
 
 message TimeInterval {
@@ -152,21 +157,63 @@ message ListResponse {
   repeated Reservation reservations = 1;
 }
 
-message DeleteRequest {
+message CancelRequest {
+  // If specified, cancel the reservation with the specified reservation_id.
+  // This reservation must be matched exactly or the call will fail.
+  string reservation_id = 1;
+
+  // If specified, cancel reservations with the specified reservation_ids.
+  // All reservations must be matched exactly or the call will fail.
+  repeated string reservation_ids = 2;
+
   // If specified, filter to only reservations with the specified owner_id.
-  string with_owner_id = 1;
+  string with_owner_id = 3;
   // If specified, filter to only reservations with any of the specified owner_ids.
-  repeated string with_owner_ids = 2;
+  repeated string with_owner_ids = 4;
 
   // If specified, filter to only reservations with the specified resource_id.
-  string with_resource_id = 3;
-  // If specified, filter of only reservations with any of the specified resource_ids.
-  repeated string with_resource_ids = 4;
+  string with_resource_id = 5;
+  // If specified, filter to only reservations with any of the specified resource_ids.
+  repeated string with_resource_ids = 6;
 
   // If specified, filter to only reservations that intersect the specified time interval.
-  TimeInterval with_interval = 5;
+  TimeInterval with_interval = 7;
   // If specified, filter to only reservations that intersect any of the specified time intervals.
-  repeated TimeInterval with_intervals = 6;
+  repeated TimeInterval with_intervals = 8;
+
+  // If true, cancel reservations even if they are currently acquired.
+  // This is typically used to release reservations that were acquired by a client that is no longer active and cannot release them.
+  bool force= 9;
+}
+
+message CancelResponse {
+  // A list of successfully canceled reservations.
+  repeated Reservation canceled = 1;
+}
+
+message DeleteRequest {
+  // If specified, delete the reservation with the specified reservation_id.
+  // This reservation must be matched exactly or the call will fail.
+  string reservation_id = 1;
+
+  // If specified, delete reservations with the specified reservation_ids.
+  // All reservations must be matched exactly or the call will fail.
+  repeated string reservation_ids = 2;
+
+  // If specified, filter to only reservations with the specified owner_id.
+  string with_owner_id = 3;
+  // If specified, filter to only reservations with any of the specified owner_ids.
+  repeated string with_owner_ids = 4;
+
+  // If specified, filter to only reservations with the specified resource_id.
+  string with_resource_id = 5;
+  // If specified, filter to only reservations with any of the specified resource_ids.
+  repeated string with_resource_ids = 6;
+
+  // If specified, filter to only reservations that intersect the specified time interval.
+  TimeInterval with_interval = 7;
+  // If specified, filter to only reservations that intersect any of the specified time intervals.
+  repeated TimeInterval with_intervals = 8;
 }
 
 message DeleteResponse {
@@ -182,7 +229,7 @@ message WatchRequest {
 
   // If specified, filter the stream to only reservations with the specified resource_id.
   string with_resource_id = 3;
-  // If specified, filter the stream of only reservations with any of the specified resource_ids.
+  // If specified, filter the stream to only reservations with any of the specified resource_ids.
   repeated string with_resource_ids = 4;
 }
 

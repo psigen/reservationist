@@ -1,6 +1,8 @@
+#![allow(dead_code)]
+
 use reservationist::pb::reservationist::v1::{
-    AcquireRequest, DeleteRequest, ExchangeRequest, GetRequest, ListRequest, ReleaseRequest,
-    ReserveRequest, TimeInterval, WatchRequest,
+    AcquireRequest, CancelRequest, DeleteRequest, ExchangeRequest, GetRequest, ListRequest,
+    ReleaseRequest, ReserveRequest, TimeInterval, WatchRequest,
 };
 
 #[derive(Clone, Debug)]
@@ -90,12 +92,28 @@ pub fn get_placeholder_request() -> GetRequest {
 
 pub fn delete_placeholder_request() -> DeleteRequest {
     DeleteRequest {
+        reservation_id: String::new(),
+        reservation_ids: vec![],
         with_owner_id: String::new(),
         with_owner_ids: vec![],
         with_resource_id: String::new(),
         with_resource_ids: vec![],
         with_interval: None,
         with_intervals: vec![],
+    }
+}
+
+pub fn cancel_placeholder_request() -> CancelRequest {
+    CancelRequest {
+        reservation_id: String::new(),
+        reservation_ids: vec![],
+        with_owner_id: String::new(),
+        with_owner_ids: vec![],
+        with_resource_id: String::new(),
+        with_resource_ids: vec![],
+        with_interval: None,
+        with_intervals: vec![],
+        force: false,
     }
 }
 

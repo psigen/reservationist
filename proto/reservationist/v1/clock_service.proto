@@ -1,0 +1,49 @@
+syntax = "proto3";
+
+package reservationist.v1;
+
+// A gRPC service for updating time in the Reservationist.
+service ClockService {
+  // Get the current internal clock time.
+  rpc Get(ClockGetRequest) returns (ClockGetResponse);
+
+  // Set the internal clock to the specified time.
+  // - This time must be greater than or equal to the current internal time.
+  // - This will throw an error if the Reservationist is configured for free-running mode, in which it is directly using Linux epoch time.
+  // - This call will block until the reservationist has completed any internal bookkeeping to update to the specified time.
+  rpc Set(ClockSetRequest) returns (ClockSetResponse);
+
+  // Update the current internal clock time via stream messages.
+  // UpdateRequests sent to the request stream will update the stream's internal clock time.
+  // The response stream will send UpdateResponses each time the internal clock is updated.
+  rpc Update(stream ClockUpdateRequest) returns (stream ClockUpdateResponse);
+}
+
+message ClockGetRequest {}
+
+message ClockGetResponse {
+  // The current internal clock time.
+  int64 time = 1;
+}
+
+message ClockSetRequest {
+  // The time to set the internal clock to.
+  // Must be greater than or equal to the current internal time.
+  int64 time = 1;
+}
+
+message ClockSetResponse {
+  // The internal clock time after the update.
+  int64 time = 1;
+}
+
+message ClockUpdateRequest {
+  // The time to advance the internal clock to.
+  // Must be greater than or equal to the current internal time.
+  int64 time = 1;
+}
+
+message ClockUpdateResponse {
+  // The internal clock time after the update.
+  int64 time = 1;
+}

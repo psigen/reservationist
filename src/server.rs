@@ -5,10 +5,10 @@ use std::sync::{Arc, Mutex};
 use tonic::{Request, Response, Status};
 
 use crate::pb::reservationist::v1::{
-    AcquireRequest, AcquireResponse, DeleteRequest, DeleteResponse, ExchangeRequest,
-    ExchangeResponse, GetRequest, GetResponse, ListRequest, ListResponse, ReleaseRequest,
-    ReleaseResponse, Reservation, ReservationStatus as PbReservationStatus, ReserveRequest,
-    ReserveResponse, TimeInterval, WatchRequest, WatchResponse,
+    AcquireRequest, AcquireResponse, CancelRequest, CancelResponse, DeleteRequest, DeleteResponse,
+    ExchangeRequest, ExchangeResponse, GetRequest, GetResponse, ListRequest, ListResponse,
+    ReleaseRequest, ReleaseResponse, Reservation, ReservationStatus as PbReservationStatus,
+    ReserveRequest, ReserveResponse, TimeInterval, WatchRequest, WatchResponse,
     reservation_service_server::ReservationService,
 };
 
@@ -245,6 +245,13 @@ impl ReservationService for ReservationServiceImpl {
 
     async fn list(&self, _request: Request<ListRequest>) -> Result<Response<ListResponse>, Status> {
         Err(Status::unimplemented("TODO: implement List"))
+    }
+
+    async fn cancel(
+        &self,
+        _request: Request<CancelRequest>,
+    ) -> Result<Response<CancelResponse>, Status> {
+        Err(Status::unimplemented("TODO: implement Cancel"))
     }
 
     async fn delete(

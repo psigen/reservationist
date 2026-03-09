@@ -1,9 +1,9 @@
 mod common;
 
 use common::scenarios::{
-    acquire_for, delete_placeholder_request, exchange_placeholder_request, get_placeholder_request,
-    happy_path_reserve, list_placeholder_request, overlap_pair, release_for,
-    watch_placeholder_request,
+    acquire_for, cancel_placeholder_request, delete_placeholder_request,
+    exchange_placeholder_request, get_placeholder_request, happy_path_reserve,
+    list_placeholder_request, overlap_pair, release_for, watch_placeholder_request,
 };
 use reservationist::pb::reservationist::v1::reservation_service_server::ReservationService;
 use reservationist::pb::reservationist::v1::{AcquireRequest, ReleaseRequest};
@@ -223,6 +223,17 @@ async fn delete_placeholder_returns_unimplemented() {
     let err = ReservationService::delete(&service, Request::new(delete_placeholder_request()))
         .await
         .expect_err("delete placeholder should return unimplemented");
+
+    assert_eq!(err.code(), Code::Unimplemented);
+}
+
+#[tokio::test]
+async fn cancel_placeholder_returns_unimplemented() {
+    let service = ReservationServiceImpl::new();
+
+    let err = ReservationService::cancel(&service, Request::new(cancel_placeholder_request()))
+        .await
+        .expect_err("cancel placeholder should return unimplemented");
 
     assert_eq!(err.code(), Code::Unimplemented);
 }

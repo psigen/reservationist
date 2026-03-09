@@ -1,13 +1,16 @@
 mod common;
 
 use common::scenarios::{
-    acquire_for, delete_placeholder_request, exchange_placeholder_request, get_placeholder_request,
-    happy_path_reserve, list_placeholder_request, overlap_pair, release_for,
-    watch_placeholder_request,
+    acquire_for, cancel_placeholder_request, delete_placeholder_request,
+    exchange_placeholder_request, get_placeholder_request, happy_path_reserve,
+    list_placeholder_request, overlap_pair, release_for, watch_placeholder_request,
 };
+use reservationist::clock_server::ClockServiceImpl;
+use reservationist::pb::reservationist::v1::clock_service_client::ClockServiceClient;
+use reservationist::pb::reservationist::v1::clock_service_server::ClockServiceServer;
 use reservationist::pb::reservationist::v1::reservation_service_client::ReservationServiceClient;
 use reservationist::pb::reservationist::v1::reservation_service_server::ReservationServiceServer;
-use reservationist::pb::reservationist::v1::{AcquireRequest, ReleaseRequest};
+use reservationist::pb::reservationist::v1::{AcquireRequest, ClockGetRequest, ClockSetRequest, ReleaseRequest};
 use reservationist::server::ReservationServiceImpl;
 use tokio::sync::oneshot;
 use tokio_stream::wrappers::TcpListenerStream;
@@ -16,6 +19,7 @@ use tonic::transport::{Channel, Server};
 
 async fn start_test_server() -> (
     ReservationServiceClient<Channel>,
+    ClockServiceClient<Channel>,
     oneshot::Sender<()>,
     tokio::task::JoinHandle<()>,
 ) {
@@ -28,8 +32,10 @@ async fn start_test_server() -> (
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let handle = tokio::spawn(async move {
         let service = ReservationServiceImpl::new();
+        let clock_service = ClockServiceImpl::new();
         Server::builder()
             .add_service(ReservationServiceServer::new(service))
+            .add_service(ClockServiceServer::new(clock_service))
             .serve_with_incoming_shutdown(incoming, async {
                 let _ = shutdown_rx.await;
             })
@@ -38,11 +44,14 @@ async fn start_test_server() -> (
     });
 
     let endpoint = format!("http://{addr}");
-    let client = ReservationServiceClient::connect(endpoint)
+    let reservation_client = ReservationServiceClient::connect(endpoint.clone())
         .await
-        .expect("connect test grpc client");
+        .expect("connect test grpc reservation client");
+    let clock_client = ClockServiceClient::connect(endpoint)
+        .await
+        .expect("connect test grpc clock client");
 
-    (client, shutdown_tx, handle)
+    (reservation_client, clock_client, shutdown_tx, handle)
 }
 
 async fn shutdown_server(shutdown_tx: oneshot::Sender<()>, handle: tokio::task::JoinHandle<()>) {
@@ -52,7 +61,7 @@ async fn shutdown_server(shutdown_tx: oneshot::Sender<()>, handle: tokio::task::
 
 #[tokio::test]
 async fn grpc_reserve_acquire_release_happy_path_succeeds() {
-    let (mut client, shutdown_tx, handle) = start_test_server().await;
+    let (mut client, _clock_client, shutdown_tx, handle) = start_test_server().await;
 
     let reserve = client
         .reserve(happy_path_reserve().to_request())
@@ -91,7 +100,7 @@ async fn grpc_reserve_acquire_release_happy_path_succeeds() {
 
 #[tokio::test]
 async fn grpc_invalid_order_sequences_fail_with_expected_codes() {
-    let (mut client, shutdown_tx, handle) = start_test_server().await;
+    let (mut client, _clock_client, shutdown_tx, handle) = start_test_server().await;
 
     let acquire_err = client
         .acquire(AcquireRequest {
@@ -150,7 +159,7 @@ async fn grpc_invalid_order_sequences_fail_with_expected_codes() {
 
 #[tokio::test]
 async fn grpc_overlapping_reservations_fail_with_already_exists() {
-    let (mut client, shutdown_tx, handle) = start_test_server().await;
+    let (mut client, _clock_client, shutdown_tx, handle) = start_test_server().await;
     let (first, second) = overlap_pair();
 
     client
@@ -169,7 +178,7 @@ async fn grpc_overlapping_reservations_fail_with_already_exists() {
 
 #[tokio::test]
 async fn grpc_new_placeholder_rpcs_return_unimplemented() {
-    let (mut client, shutdown_tx, handle) = start_test_server().await;
+    let (mut client, _clock_client, shutdown_tx, handle) = start_test_server().await;
 
     let exchange_err = client
         .exchange(exchange_placeholder_request())
@@ -195,11 +204,36 @@ async fn grpc_new_placeholder_rpcs_return_unimplemented() {
         .expect_err("delete placeholder should return unimplemented");
     assert_eq!(delete_err.code(), Code::Unimplemented);
 
+    let cancel_err = client
+        .cancel(cancel_placeholder_request())
+        .await
+        .expect_err("cancel placeholder should return unimplemented");
+    assert_eq!(cancel_err.code(), Code::Unimplemented);
+
     let watch_err = client
         .watch(watch_placeholder_request())
         .await
         .expect_err("watch placeholder should return unimplemented");
     assert_eq!(watch_err.code(), Code::Unimplemented);
+
+    shutdown_server(shutdown_tx, handle).await;
+}
+
+#[tokio::test]
+async fn grpc_clock_placeholder_rpcs_return_unimplemented() {
+    let (_client, mut clock_client, shutdown_tx, handle) = start_test_server().await;
+
+    let get_err = clock_client
+        .get(ClockGetRequest {})
+        .await
+        .expect_err("clock get should return unimplemented");
+    assert_eq!(get_err.code(), Code::Unimplemented);
+
+    let set_err = clock_client
+        .set(ClockSetRequest { time: 1000 })
+        .await
+        .expect_err("clock set should return unimplemented");
+    assert_eq!(set_err.code(), Code::Unimplemented);
 
     shutdown_server(shutdown_tx, handle).await;
 }
